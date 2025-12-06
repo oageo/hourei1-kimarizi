@@ -5,7 +5,12 @@ on:
     # 毎月28日 午前3時（JST）= 27日 18:00 UTC
     - cron: '0 18 28 * *'
 
-  workflow_dispatch:  # 手動実行
+  workflow_dispatch: 
+  pull_request:
+    branches:
+      - main
+      - develop
+    types: [opened, reopened, synchronize]
 
 jobs:
   build-and-deploy:
