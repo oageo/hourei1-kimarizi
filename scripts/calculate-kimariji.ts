@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import readline from 'readline';
 import { parseXmlFile, getAllXmlFiles, LawData } from './parse-xml';
-import { Trie } from './utils/trie';
+import { PatriciaTrie } from './utils/patricia-trie';
 
 const LAWS_XML_DIR = './laws-xml';
 const OUTPUT_JSON = './src/_data/karutaData.json';
@@ -105,17 +105,18 @@ async function pass1_parseXmlToTempFile(xmlFiles: string[]): Promise<{
 }
 
 /**
- * 第2パス: 一時ファイルからTrie木を構築
+ * 第2パス: 一時ファイルからパトリシアトライを構築
  */
-async function pass2_buildTrie(): Promise<Trie> {
-  console.log('🌳 [第2パス] Trie木を構築中...');
+async function pass2_buildPatriciaTrie(): Promise<PatriciaTrie> {
+  console.log('🌳 [第2パス] パトリシアトライを構築中...');
 
   // まず行数をカウント
   const lineCount = await countLines(TEMP_LAWS_FILE);
-  console.error('[開始] Trie木構築開始...');
-  startProgressReporting('Trie木構築中', lineCount);
+  console.error('[開始] パトリシアトライ構築開始...');
+  console.error('💡 パトリシアトライは共通接頭辞を圧縮するため、通常のTrieより省メモリです');
+  startProgressReporting('パトリシアトライ構築中', lineCount);
 
-  const trie = new Trie();
+  const trie = new PatriciaTrie();
   const fileStream = fs.createReadStream(TEMP_LAWS_FILE, { encoding: 'utf-8' });
   const rl = readline.createInterface({
     input: fileStream,
@@ -130,7 +131,7 @@ async function pass2_buildTrie(): Promise<Trie> {
       count++;
 
       if (count % 1000 === 0) {
-        console.error(`[詳細] Trie木構築: ${count}件完了`);
+        console.error(`[詳細] パトリシアトライ構築: ${count}件完了`);
         updateProgress(count);
       }
     }
@@ -138,7 +139,11 @@ async function pass2_buildTrie(): Promise<Trie> {
 
   updateProgress(lineCount);
   stopProgressReporting();
-  console.error('[完了] Trie木構築完了');
+  console.error('[完了] パトリシアトライ構築完了');
+
+  // メモリ使用量を表示
+  const { nodeCount, totalEdgeLabelChars } = trie.estimateMemoryUsage();
+  console.error(`[統計] ノード数: ${nodeCount.toLocaleString()}, エッジラベル文字数合計: ${totalEdgeLabelChars.toLocaleString()}`);
 
   return trie;
 }
@@ -146,7 +151,7 @@ async function pass2_buildTrie(): Promise<Trie> {
 /**
  * 第3パス: 決まり字を計算して最終出力を生成
  */
-async function pass3_calculateKimarijiAndOutput(trie: Trie): Promise<void> {
+async function pass3_calculateKimarijiAndOutput(trie: PatriciaTrie): Promise<void> {
   console.log('🔤 [第3パス] 決まり字を計算中（書記素クラスタ単位）...');
 
   const lineCount = await countLines(TEMP_LAWS_FILE);
@@ -305,7 +310,7 @@ async function countLines(filePath: string): Promise<number> {
 }
 
 /**
- * メイン処理: 3パス方式で処理
+ * メイン処理: 3パス方式で処理（パトリシアトライ使用）
  */
 async function calculateKimariji(): Promise<void> {
   console.log('📖 `laws-xml`ディレクトリ中のXMLファイルを読み込み中...');
@@ -337,8 +342,8 @@ async function calculateKimariji(): Promise<void> {
       process.exit(1);
     }
 
-    // 第2パス: Trie木を構築
-    const trie = await pass2_buildTrie();
+    // 第2パス: パトリシアトライを構築
+    const trie = await pass2_buildPatriciaTrie();
 
     // 第3パス: 決まり字を計算して出力
     await pass3_calculateKimarijiAndOutput(trie);
