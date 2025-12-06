@@ -26,6 +26,12 @@ module.exports = function(eleventyConfig) {
     "src/_data/karutaData.json": "data/karutaData.json"
   });
 
+  // カスタムフィルター
+  eleventyConfig.addFilter("formatDate", function(dateString) {
+    if (!dateString) return "未生成";
+    return dateString.substring(0, 10);
+  });
+
   // グローバルデータ
   eleventyConfig.addGlobalData("karutaData", () => {
     try {

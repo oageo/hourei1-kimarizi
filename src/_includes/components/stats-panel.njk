@@ -1,23 +1,13 @@
-<div class="box has-background-light">
+<div class="box">
   <div class="columns is-mobile is-multiline">
-    <div class="column is-half-mobile is-one-third-tablet has-text-centered">
-      <p class="heading">全法令数</p>
-      <p class="title is-4" id="total-count">{{ karutaData.totalCount or 0 }}</p>
+    <div class="column is-half-mobile has-text-centered">
+      <p class="heading">解析済み法令数</p>
+      <p class="title is-6" id="total-count">{{ karutaData.totalCount or 0 }}</p>
     </div>
-
-    <div class="column is-half-mobile is-one-third-tablet has-text-centered">
-      <p class="heading">決まり字あり</p>
-      <p class="title is-4" id="kimariji-count">{{ karutaData.withKimarijiCount or 0 }}</p>
-    </div>
-
-    <div class="column is-half-mobile is-one-third-tablet has-text-centered">
+    <div class="column is-half-mobile has-text-centered">
       <p class="heading">最終更新</p>
       <p class="title is-6" id="last-updated">
-        {% if karutaData.generatedAt %}
-          {{ karutaData.generatedAt | slice(0, 10) }}
-        {% else %}
-          未生成
-        {% endif %}
+        {{ karutaData.generatedAt | formatDate }}
       </p>
     </div>
   </div>

@@ -7,7 +7,7 @@
   <div class="hero-body">
     <div class="container">
       <h1 class="title">法令第1条 決まり字検索</h1>
-      <p class="subtitle">百人一首のように、法令の第1条から「決まり字」を見つけよう</p>
+      <p class="subtitle">法令（法律・政令等）の第1条から「決まり字」を見つけよう</p>
     </div>
   </div>
 </section>
@@ -20,12 +20,6 @@
 
 <section class="section">
   <div class="container">
-    {% include "components/stats-panel.njk" %}
-  </div>
-</section>
-
-<section class="section">
-  <div class="container">
     <div id="search-results" role="region" aria-live="polite">
       <div class="notification is-info is-light">
         上の検索ボックスに法令の第1条を入力してください
@@ -33,6 +27,13 @@
     </div>
   </div>
 </section>
+
+<section class="section">
+  <div class="container">
+    {% include "components/stats-panel.njk" %}
+  </div>
+</section>
+
 {% endblock %}
 
 {% block scripts %}
