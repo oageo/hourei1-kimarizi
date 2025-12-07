@@ -1,0 +1,14 @@
+<div class="box">
+  <div class="columns is-mobile is-multiline">
+    <div class="column is-half-mobile has-text-centered">
+      <p class="heading">解析済み法令数</p>
+      <p class="title is-6" id="total-count">{{ karutaData.totalCount or 0 }}</p>
+    </div>
+    <div class="column is-half-mobile has-text-centered">
+      <p class="heading">最終更新</p>
+      <p class="title is-6" id="last-updated">
+        {{ karutaData.generatedAt | formatDate }}
+      </p>
+    </div>
+  </div>
+</div>
