@@ -5,18 +5,17 @@ export interface TrieNode {
 
 export class Trie {
   root: TrieNode;
-  private segmenter: Intl.Segmenter;
 
   constructor() {
     this.root = { children: new Map(), lawIds: new Set() };
-    this.segmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
   }
 
   /**
-   * テキストを書記素クラスタの配列に分割
+   * サロゲートペア対応の文字分割（Intl.Segmenterの代替）
+   * メモリ効率を優先
    */
   private toGraphemes(text: string): string[] {
-    return [...this.segmenter.segment(text)].map(s => s.segment);
+    return Array.from(text);
   }
 
   /**

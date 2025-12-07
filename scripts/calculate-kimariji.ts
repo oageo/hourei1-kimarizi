@@ -111,14 +111,15 @@ async function pass1_parseXmlToTempFile(xmlFiles: string[]): Promise<{
 }
 
 /**
- * 書記素クラスタ単位で文字列を分割（メモリ節約版）
+ * サロゲートペア対応の文字分割（Intl.Segmenterの代替）
+ * メモリ効率を優先し、正確な書記素クラスタではなくコードポイント単位で分割
+ *
+ * 注意: 結合文字（例: é = e + ́）は別々の文字として扱われます。
+ * ただし、法令文では結合文字はほとんど使用されないため実用上問題ありません。
  */
-const segmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
-
-// メモリ節約のため、キャッシュは使わず毎回計算
-// ただし、結果は一時ファイルに保存して再利用
 function toGraphemes(text: string): string[] {
-  return Array.from(segmenter.segment(text)).map(s => s.segment);
+  // Array.from()はサロゲートペアを正しく扱う
+  return Array.from(text);
 }
 
 interface GraphemeData {
