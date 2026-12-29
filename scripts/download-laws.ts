@@ -1,12 +1,17 @@
 import https from 'https';
+import type { IncomingMessage } from 'http';
 import fs from 'fs';
 import path from 'path';
 import { pipeline } from 'stream/promises';
-import { createWriteStream, createReadStream } from 'fs';
+import { createWriteStream } from 'fs';
 import unzipper from 'unzipper';
 
 const BULK_DOWNLOAD_URL = 'https://laws.e-gov.go.jp/bulkdownload';
 const OUTPUT_DIR = './laws-xml';
+const MAX_ATTEMPTS = 4;
+const RETRY_BASE_DELAY_MS = 10_000;
+const IDLE_TIMEOUT_MS = 60_000;
+const EXTRACT_CONCURRENCY = 8;
 
 let progressInterval: NodeJS.Timeout | null = null;
 let currentOperation = '';
@@ -48,7 +53,7 @@ async function downloadAllLaws(): Promise<void> {
       const files = fs.readdirSync(OUTPUT_DIR, { recursive: true, withFileTypes: true });
       for (const file of files) {
         if (file.isFile() && file.name.endsWith('.xml')) {
-          const filePath = path.join(file.path, file.name);
+          const filePath = path.join(file.parentPath, file.name);
           fs.unlinkSync(filePath);
         }
       }
@@ -60,12 +65,12 @@ async function downloadAllLaws(): Promise<void> {
 
     console.log('🌐 ダウンロード先:', downloadUrl);
 
-    await downloadFile(downloadUrl, zipPath);
+    const directory = await downloadZipWithRetry(downloadUrl, zipPath);
     console.log('✅ ダウンロード完了');
 
     // ZIPを展開
     console.log('📦 ZIPファイルを展開中...');
-    await extractZip(zipPath, OUTPUT_DIR);
+    await extractZip(directory, OUTPUT_DIR);
 
     // ZIPファイルを削除
     console.log('🗑️  ZIPファイルを削除中...');
@@ -75,6 +80,10 @@ async function downloadAllLaws(): Promise<void> {
 
     // XMLファイル数をカウント
     const xmlFiles = countXmlFiles(OUTPUT_DIR);
+    const expectedXmlFiles = directory.files.filter((file) => file.path.endsWith('.xml')).length;
+    if (xmlFiles === 0 || xmlFiles !== expectedXmlFiles) {
+      throw new Error(`XMLファイル数が一致しません（期待: ${expectedXmlFiles}件, 実際: ${xmlFiles}件）`);
+    }
     console.log(`📊 ${xmlFiles}件のXMLファイルを取得しました`);
 
   } catch (error) {
@@ -106,129 +115,91 @@ function countXmlFiles(dir: string): number {
   return count;
 }
 
+/**
+ * ZIPをダウンロードし、壊れていないことを確認する。失敗時は間隔を空けて再試行する。
+ * e-GovはContent-Lengthを返さないため、ZIP末尾の目次が読めるかどうかで途中切れを検知する。
+ */
+async function downloadZipWithRetry(url: string, zipPath: string): Promise<unzipper.CentralDirectory> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await downloadFile(url, zipPath);
+      return await unzipper.Open.file(zipPath);
+    } catch (error) {
+      if (attempt >= MAX_ATTEMPTS) throw error;
+
+      const delay = RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+      console.error(`⚠️  ダウンロード失敗 (${attempt}/${MAX_ATTEMPTS}回目)。${delay / 1000}秒後に再試行します:`, error);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 async function downloadFile(url: string, outputPath: string): Promise<void> {
   downloadedBytes = 0;
   totalBytes = 0;
 
+  console.error('[開始] ダウンロード開始...');
+  const response = await openDownload(url);
+
+  // Content-Lengthからファイルサイズを取得
+  const contentLength = response.headers['content-length'];
+  if (contentLength) {
+    totalBytes = parseInt(contentLength, 10);
+    console.log(`📦 ファイルサイズ: ${(totalBytes / 1024 / 1024).toFixed(2)}MB`);
+  }
+
+  // ダウンロード進捗を追跡
+  response.on('data', (chunk) => {
+    downloadedBytes += chunk.length;
+  });
+
+  startProgressReporting('ダウンロード中');
+  try {
+    await pipeline(response, createWriteStream(outputPath));
+  } finally {
+    stopProgressReporting();
+  }
+  console.error('[完了] ダウンロード完了');
+}
+
+function openDownload(url: string, redirectsLeft = 5): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
-    console.error('[開始] ダウンロード開始...');
+    const request = https.get(url, (response) => {
+      const { statusCode = 0, statusMessage, headers } = response;
 
-    https.get(url, (response) => {
       // リダイレクト処理
-      if (response.statusCode === 302 || response.statusCode === 301) {
-        const redirectUrl = response.headers.location;
-        if (redirectUrl) {
-          console.log(`🔄 リダイレクト: ${redirectUrl}`);
-          stopProgressReporting();
-          downloadFile(redirectUrl, outputPath).then(resolve).catch(reject);
-          return;
-        }
-      }
-
-      if (response.statusCode !== 200) {
-        reject(new Error(`HTTP ${response.statusCode}: ${response.statusMessage}`));
+      if (statusCode >= 300 && statusCode < 400 && headers.location && redirectsLeft > 0) {
+        const redirectUrl = new URL(headers.location, url).toString();
+        console.log(`🔄 リダイレクト: ${redirectUrl}`);
+        response.resume();
+        openDownload(redirectUrl, redirectsLeft - 1).then(resolve, reject);
         return;
       }
 
-      // Content-Lengthからファイルサイズを取得
-      const contentLength = response.headers['content-length'];
-      if (contentLength) {
-        totalBytes = parseInt(contentLength, 10);
-        console.log(`📦 ファイルサイズ: ${(totalBytes / 1024 / 1024).toFixed(2)}MB`);
+      if (statusCode !== 200) {
+        response.resume();
+        reject(new Error(`HTTP ${statusCode}: ${statusMessage}`));
+        return;
       }
 
-      startProgressReporting('ダウンロード中');
-
-      const fileStream = createWriteStream(outputPath);
-
-      // ダウンロード進捗を追跡
-      response.on('data', (chunk) => {
-        downloadedBytes += chunk.length;
-      });
-
-      response.on('error', (err) => {
-        stopProgressReporting();
-        reject(err);
-      });
-
-      fileStream.on('error', (err) => {
-        stopProgressReporting();
-        reject(err);
-      });
-
-      pipeline(response, fileStream)
-        .then(() => {
-          stopProgressReporting();
-          console.error('[完了] ダウンロード完了');
-          resolve();
-        })
-        .catch((err) => {
-          stopProgressReporting();
-          reject(err);
-        });
-    }).on('error', (err) => {
-      stopProgressReporting();
-      reject(err);
+      resolve(response);
     });
+
+    // 通信が止まったまま待ち続けないよう、無通信が続いたら切断する
+    request.setTimeout(IDLE_TIMEOUT_MS, () => {
+      request.destroy(new Error(`${IDLE_TIMEOUT_MS / 1000}秒間応答がありませんでした`));
+    });
+    request.on('error', reject);
   });
 }
 
-async function extractZip(zipPath: string, outputDir: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let extractedCount = 0;
+async function extractZip(directory: unzipper.CentralDirectory, outputDir: string): Promise<void> {
+  console.error(`[開始] ZIP展開開始... (${directory.files.length}エントリ)`);
 
-    console.error('[開始] ZIP展開開始...');
-    startProgressReporting('ZIP展開中');
+  // extract()は全ファイルの書き込み完了を待ち、途中のエラーもrejectする
+  await directory.extract({ path: outputDir, concurrency: EXTRACT_CONCURRENCY });
 
-    const stream = createReadStream(zipPath)
-      .pipe(unzipper.Parse())
-      .on('entry', (entry: unzipper.Entry) => {
-        const fileName = entry.path;
-        const type = entry.type;
-
-        if (type === 'File') {
-          const fullPath = path.join(outputDir, fileName);
-          const dirPath = path.dirname(fullPath);
-
-          // ディレクトリを作成
-          if (!fs.existsSync(dirPath)) {
-            fs.mkdirSync(dirPath, { recursive: true });
-          }
-
-          // ファイルを展開
-          entry.pipe(createWriteStream(fullPath))
-            .on('finish', () => {
-              extractedCount++;
-              if (extractedCount % 100 === 0) {
-                console.error(`[進捗] ${extractedCount}件のファイルを展開しました`);
-              }
-            })
-            .on('error', (err) => {
-              console.error(`⚠️  ファイル展開エラー (${fileName}):`, err.message);
-              entry.autodrain();
-            });
-        } else {
-          entry.autodrain();
-        }
-      })
-      .on('finish', () => {
-        stopProgressReporting();
-        console.error(`[完了] ${extractedCount}件のファイルを展開しました`);
-
-        // 少し待ってからresolve（すべてのファイルストリームが完了するのを待つ）
-        setTimeout(() => resolve(), 1000);
-      })
-      .on('error', (err) => {
-        stopProgressReporting();
-        console.error('❌ ZIP展開エラー:', err.message);
-        reject(err);
-      });
-
-    // ストリームのクローズを適切に処理
-    stream.on('close', () => {
-      console.error('[情報] ストリームがクローズされました');
-    });
-  });
+  console.error('[完了] ZIP展開完了');
 }
 
 // 実行

@@ -3,7 +3,7 @@ name: Update Law Data and Deploy
 on:
   schedule:
     # 毎月28日 午前3時（JST）= 27日 18:00 UTC
-    - cron: '0 18 28 * *'
+    - cron: '0 18 27 * *'
 
   workflow_dispatch: 
   pull_request:
@@ -12,23 +12,28 @@ on:
       - develop
     types: [opened, reopened, synchronize]
 
+permissions:
+  contents: read
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
+        uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 10
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -56,10 +61,8 @@ jobs:
 
       - name: Deploy to Cloudflare Pages
         if: steps.check_changes.outputs.changed == 'true'
-        uses: cloudflare/pages-action@v1
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          projectName: hourei1-kimarizi
-          directory: _site
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: pnpm dlx wrangler@4 pages deploy _site --project-name=hourei1-kimarizi --branch="$DEPLOY_BRANCH" --commit-dirty=true
