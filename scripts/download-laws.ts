@@ -42,7 +42,6 @@ async function downloadAllLaws(): Promise<void> {
   console.log('📥 全法令データをダウンロード中...');
 
   try {
-    // 出力ディレクトリ作成
     if (!fs.existsSync(OUTPUT_DIR)) {
       fs.mkdirSync(OUTPUT_DIR, { recursive: true });
     }
@@ -68,17 +67,15 @@ async function downloadAllLaws(): Promise<void> {
     const directory = await downloadZipWithRetry(downloadUrl, zipPath);
     console.log('✅ ダウンロード完了');
 
-    // ZIPを展開
     console.log('📦 ZIPファイルを展開中...');
     await extractZip(directory, OUTPUT_DIR);
 
-    // ZIPファイルを削除
     console.log('🗑️  ZIPファイルを削除中...');
     fs.unlinkSync(zipPath);
 
     console.log('✅ 展開完了');
 
-    // XMLファイル数をカウント
+    // ZIPの目次と件数を突き合わせ、展開漏れを検知する
     const xmlFiles = countXmlFiles(OUTPUT_DIR);
     const expectedXmlFiles = directory.files.filter((file) => file.path.endsWith('.xml')).length;
     if (xmlFiles === 0 || xmlFiles !== expectedXmlFiles) {
@@ -202,7 +199,6 @@ async function extractZip(directory: unzipper.CentralDirectory, outputDir: strin
   console.error('[完了] ZIP展開完了');
 }
 
-// 実行
 downloadAllLaws().catch((error) => {
   stopProgressReporting();
   console.error('❌ エラーが発生しました:', error);

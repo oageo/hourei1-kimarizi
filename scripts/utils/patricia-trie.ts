@@ -1,6 +1,6 @@
 /**
- * パトリシアトライ（Radix Tree）実装
- * 通常のTrieより省メモリ：共通接頭辞を圧縮して保存
+ * パトリシア木（Radix Tree）実装
+ * 共通接頭辞を圧縮して保存するため、通常のトライ木より省メモリ
  */
 
 export interface PatriciaNode {
@@ -8,8 +8,8 @@ export interface PatriciaNode {
   edgeLabel: string;
   // このノードを通る法令ID
   lawIds: Set<string>;
-  // 子ノード
-  children: Map<string, PatriciaNode>; // key = 子のedgeLabelの最初の文字
+  // 子ノード（キーは子のedgeLabelの最初の文字）
+  children: Map<string, PatriciaNode>;
 }
 
 export class PatriciaTrie {
@@ -24,8 +24,7 @@ export class PatriciaTrie {
   }
 
   /**
-   * サロゲートペア対応の文字分割（Intl.Segmenterの代替）
-   * メモリ効率を優先
+   * テキストをコードポイント単位の文字配列に分割
    */
   private toGraphemes(text: string): string[] {
     return Array.from(text);
@@ -43,7 +42,7 @@ export class PatriciaTrie {
   }
 
   /**
-   * 法令テキストをパトリシアトライに挿入
+   * 法令テキストをパトリシア木に挿入
    */
   insert(text: string, lawId: string): void {
     const graphemes = this.toGraphemes(text);
@@ -142,7 +141,7 @@ export class PatriciaTrie {
   }
 
   /**
-   * 決まり字を計算（書記素クラスタ単位）
+   * 決まり字を計算（コードポイント単位）
    */
   findKimariji(text: string, lawId: string): string {
     const graphemes = this.toGraphemes(text);
@@ -172,6 +171,12 @@ export class PatriciaTrie {
     }
 
     const child = node.children.get(firstChar)!;
+
+    // この先が自分だけなら、枝の1文字目で区別できる（エッジラベル全体は不要）
+    if (child.lawIds.size === 1 && child.lawIds.has(lawId)) {
+      return graphemes.slice(0, depth + 1).join('');
+    }
+
     const childLabel = this.toGraphemes(child.edgeLabel);
 
     // エッジラベルをたどる
@@ -179,7 +184,7 @@ export class PatriciaTrie {
   }
 
   /**
-   * 決まり字の長さを書記素クラスタ単位で計算
+   * 決まり字の長さをコードポイント単位で計算
    */
   getKimarijiLength(kimariji: string): number {
     return this.toGraphemes(kimariji).length;
