@@ -12,14 +12,14 @@
   "author": "Osumi Akari",
   "license": "MIT",
   "devDependencies": {
-    "@11ty/eleventy": "^3.0.0",
-    "@types/node": "^20.0.0",
-    "bulma": "^1.0.0",
-    "sass": "^1.70.0",
-    "tsx": "^4.7.0",
-    "typescript": "^5.3.0",
-    "unzipper": "^0.12.0",
-    "vitest": "^1.0.0",
-    "@xmldom/xmldom": "^0.8.10"
+    "@11ty/eleventy": "^3.2.0",
+    "@types/node": "^20.19.43",
+    "@xmldom/xmldom": "^0.8.15",
+    "bulma": "^1.0.4",
+    "sass": "^1.109.0",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "unzipper": "^0.12.5",
+    "vitest": "^1.6.1"
   }
 }

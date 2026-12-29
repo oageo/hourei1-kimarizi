@@ -10,8 +10,10 @@ const TEMP_LAWS_FILE = './laws-xml/.temp-laws.jsonl';
 const SORTED_LAWS_FILE = './laws-xml/.temp-laws-sorted.jsonl';
 const GRAPHEME_CACHE_FILE = './laws-xml/.temp-graphemes.jsonl';
 
-// 環境変数でアルゴリズムを選択（デフォルトはソートベース）
-const USE_PATRICIA_TRIE = process.env.USE_PATRICIA_TRIE === 'true';
+// 環境変数でアルゴリズムを選択（デフォルトはパトリシア木、falseを指定するとソートベース）
+// どちらも同じ結果になるが、パトリシア木の方が速く、メモリ使用量も少ない
+const USE_PATRICIA_TRIE = process.env.USE_PATRICIA_TRIE !== 'false';
+// 決まり字の探索過程を表示（ソートベースのみ対応）
 const VERBOSE_LOG = process.env.VERBOSE_LOG === 'true';
 
 interface KarutaLaw extends LawData {
@@ -96,7 +98,6 @@ async function pass1_parseXmlToTempFile(xmlFiles: string[]): Promise<{
     }
   }
 
-  // ストリームをクローズ
   await new Promise<void>((resolve, reject) => {
     writeStream.end((err: Error | null | undefined) => {
       if (err) reject(err);
@@ -111,14 +112,13 @@ async function pass1_parseXmlToTempFile(xmlFiles: string[]): Promise<{
 }
 
 /**
- * サロゲートペア対応の文字分割（Intl.Segmenterの代替）
- * メモリ効率を優先し、正確な書記素クラスタではなくコードポイント単位で分割
+ * テキストを1文字ずつの配列（文字配列）に分割する
  *
- * 注意: 結合文字（例: é = e + ́）は別々の文字として扱われます。
- * ただし、法令文では結合文字はほとんど使用されないため実用上問題ありません。
+ * 処理を軽くするため、書記素クラスタではなくコードポイント単位で分割する。
+ * サロゲートペアは1文字になるが、結合文字（例: é = e + ́）は別々の文字になる。
+ * 法令文に結合文字はほとんど現れないため、実用上は問題ない。
  */
 function toGraphemes(text: string): string[] {
-  // Array.from()はサロゲートペアを正しく扱う
   return Array.from(text);
 }
 
@@ -129,16 +129,15 @@ interface GraphemeData {
 }
 
 /**
- * 第2パス（パトリシアトライ版）: 一時ファイルからパトリシアトライを構築
+ * 第2パス（パトリシア木版）: 一時ファイルからパトリシア木を構築
  */
 async function pass2_buildPatriciaTrie(): Promise<PatriciaTrie> {
-  console.log('🌳 [第2パス] パトリシアトライを構築中...');
+  console.log('🌳 [第2パス] パトリシア木を構築中...');
 
   const lineCount = await countLines(TEMP_LAWS_FILE);
-  console.error('[開始] パトリシアトライ構築開始...');
-  console.error('💡 パトリシアトライは共通接頭辞を圧縮するため、通常のTrieより省メモリです');
-  console.error('⚠️  注意: メモリ使用量が多い環境では USE_PATRICIA_TRIE=false を推奨');
-  startProgressReporting('パトリシアトライ構築中', lineCount);
+  console.error('[開始] パトリシア木構築開始...');
+  console.error('💡 パトリシア木は共通接頭辞を圧縮するため、通常のトライ木より省メモリです');
+  startProgressReporting('パトリシア木構築中', lineCount);
 
   const trie = new PatriciaTrie();
   const fileStream = fs.createReadStream(TEMP_LAWS_FILE, { encoding: 'utf-8' });
@@ -155,7 +154,7 @@ async function pass2_buildPatriciaTrie(): Promise<PatriciaTrie> {
       count++;
 
       if (count % 1000 === 0) {
-        console.error(`[詳細] パトリシアトライ構築: ${count}件完了`);
+        console.error(`[詳細] パトリシア木構築: ${count}件完了`);
         updateProgress(count);
       }
     }
@@ -163,7 +162,7 @@ async function pass2_buildPatriciaTrie(): Promise<PatriciaTrie> {
 
   updateProgress(lineCount);
   stopProgressReporting();
-  console.error('[完了] パトリシアトライ構築完了');
+  console.error('[完了] パトリシア木構築完了');
 
   // メモリ使用量を表示
   const { nodeCount, totalEdgeLabelChars } = trie.estimateMemoryUsage();
@@ -173,16 +172,16 @@ async function pass2_buildPatriciaTrie(): Promise<PatriciaTrie> {
 }
 
 /**
- * 第2パス（新アプローチ）: 書記素配列を事前計算してキャッシュ
- * これによりIntl.Segmenterの呼び出し回数を大幅削減
+ * 第2パス（ソート版）: 文字配列（toGraphemes()参照）を事前計算してキャッシュ
+ * これにより第4パスでの文字分割の繰り返しを避ける
  */
 async function pass2_precomputeGraphemes(): Promise<void> {
-  console.log('📝 [第2パス] 書記素配列を事前計算中...');
+  console.log('📝 [第2パス] 文字配列を事前計算中...');
 
   const lineCount = await countLines(TEMP_LAWS_FILE);
-  console.error('[開始] 書記素配列計算開始...');
-  console.error('💡 書記素配列を事前計算することで、Pass3でのメモリ消費を削減');
-  startProgressReporting('書記素配列計算中', lineCount);
+  console.error('[開始] 文字配列計算開始...');
+  console.error('💡 文字配列を事前計算することで、第4パスでの文字分割の繰り返しを避けます');
+  startProgressReporting('文字配列計算中', lineCount);
 
   const fileStream = fs.createReadStream(TEMP_LAWS_FILE, { encoding: 'utf-8' });
   const rl = readline.createInterface({
@@ -208,7 +207,7 @@ async function pass2_precomputeGraphemes(): Promise<void> {
       count++;
 
       if (count % 1000 === 0) {
-        console.error(`[詳細] 書記素配列計算: ${count}件完了`);
+        console.error(`[詳細] 文字配列計算: ${count}件完了`);
         updateProgress(count);
       }
     }
@@ -222,22 +221,21 @@ async function pass2_precomputeGraphemes(): Promise<void> {
   });
 
   stopProgressReporting();
-  console.error('[完了] 書記素配列計算完了');
+  console.error('[完了] 文字配列計算完了');
 }
 
 /**
  * 第3パス（ソート版）: 一時ファイルを第1条テキストでソート
- * メモリ効率のため、外部ソート（ストリームベース）を使用
+ * 全データをメモリに読み込んでソートし、結果を一時ファイルに書き出す
  */
-async function pass2_sortLawsByArticle1(): Promise<void> {
-  console.log('📊 [第2パス] 法令データを第1条テキストでソート中...');
+async function pass3_sortLawsByArticle1(): Promise<void> {
+  console.log('📊 [第3パス] 法令データを第1条テキストでソート中...');
 
   const lineCount = await countLines(TEMP_LAWS_FILE);
   console.error('[開始] ソート処理開始...');
   console.error('💡 ソート済みデータを使うことで、決まり字計算時にツリー構造不要');
   startProgressReporting('ソート中', lineCount);
 
-  // メモリに全データを読み込んでソート（ソート自体は比較的軽量）
   const laws: LawData[] = [];
   const fileStream = fs.createReadStream(TEMP_LAWS_FILE, { encoding: 'utf-8' });
   const rl = readline.createInterface({
@@ -259,12 +257,12 @@ async function pass2_sortLawsByArticle1(): Promise<void> {
 
   console.error('[ソート] データ読み込み完了、ソート実行中...');
 
-  // 第1条テキストでソート
-  laws.sort((a, b) => a.article1Text.localeCompare(b.article1Text, 'ja'));
+  // 第4パスは「同じ接頭辞を持つ法令が必ず隣り合う」ことを前提とするため、文字コード順で比較する。
+  // localeCompare()は濁点や記号の違いを後回しにするので、この前提が崩れる。
+  laws.sort((a, b) => (a.article1Text < b.article1Text ? -1 : a.article1Text > b.article1Text ? 1 : 0));
 
   console.error('[書き込み] ソート済みデータを書き込み中...');
 
-  // ソート済みデータを新しいファイルに書き込み
   const writeStream = fs.createWriteStream(SORTED_LAWS_FILE, { encoding: 'utf-8' });
   for (const law of laws) {
     writeStream.write(JSON.stringify(law) + '\n');
@@ -282,38 +280,15 @@ async function pass2_sortLawsByArticle1(): Promise<void> {
 }
 
 /**
- * 第3パス（パトリシアトライ版）: 決まり字を計算して最終出力を生成
+ * 第3パス（パトリシア木版）: 決まり字を計算して最終出力を生成
  */
 async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie): Promise<void> {
-  console.log('🔤 [第3パス] 決まり字を計算中（書記素クラスタ単位）...');
+  console.log('🔤 [第3パス] 決まり字を計算中（コードポイント単位）...');
 
   const lineCount = await countLines(TEMP_LAWS_FILE);
   console.error('[開始] 決まり字計算開始...');
-  console.error('💡 パトリシアトライを使用した高速計算');
+  console.error('💡 パトリシア木を使用した高速計算');
   startProgressReporting('決まり字計算中', lineCount);
-
-  const kimarijiStats = {
-    length1: 0,
-    length2to5: 0,
-    length6to10: 0,
-    length11plus: 0,
-    fullText: 0
-  };
-
-  // 出力ディレクトリを作成
-  const outputDir = path.dirname(OUTPUT_JSON);
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
-  }
-
-  // 出力JSONの開始
-  const outputStream = fs.createWriteStream(OUTPUT_JSON, { encoding: 'utf-8' });
-  outputStream.write('{\n');
-  outputStream.write(`  "generatedAt": "${new Date().toISOString()}",\n`);
-  outputStream.write(`  "totalCount": ${lineCount},\n`);
-
-  let withKimarijiCount = 0;
-  outputStream.write('  "laws": [\n');
 
   const fileStream = fs.createReadStream(TEMP_LAWS_FILE, { encoding: 'utf-8' });
   const rl = readline.createInterface({
@@ -322,7 +297,7 @@ async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie)
   });
 
   let count = 0;
-  const sampleLaws: KarutaLaw[] = [];
+  const karutaLaws: KarutaLaw[] = [];
 
   for await (const line of rl) {
     if (line.trim()) {
@@ -330,36 +305,11 @@ async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie)
       const kimariji = trie.findKimariji(lawData.article1Text, lawData.lawId);
       const kimarijiLength = trie.getKimarijiLength(kimariji);
 
-      const karutaLaw: KarutaLaw = {
+      karutaLaws.push({
         ...lawData,
         kimariji,
         kimarijiLength
-      };
-
-      if (kimarijiLength > 0) {
-        withKimarijiCount++;
-      }
-
-      if (kimarijiLength === lawData.article1Text.length) {
-        kimarijiStats.fullText++;
-      } else if (kimarijiLength === 1) {
-        kimarijiStats.length1++;
-      } else if (kimarijiLength <= 5) {
-        kimarijiStats.length2to5++;
-      } else if (kimarijiLength <= 10) {
-        kimarijiStats.length6to10++;
-      } else {
-        kimarijiStats.length11plus++;
-      }
-
-      if (sampleLaws.length < 5) {
-        sampleLaws.push(karutaLaw);
-      }
-
-      if (count > 0) {
-        outputStream.write(',\n');
-      }
-      outputStream.write('    ' + JSON.stringify(karutaLaw));
+      });
 
       count++;
       if (count % 1000 === 0) {
@@ -370,6 +320,67 @@ async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie)
   }
 
   updateProgress(lineCount);
+  stopProgressReporting();
+  console.error('[完了] 決まり字計算完了');
+
+  await writeOutput(karutaLaws);
+}
+
+/**
+ * 決まり字の計算結果をJSONに書き出し、統計情報を表示する（両アルゴリズム共通）
+ */
+async function writeOutput(karutaLaws: KarutaLaw[]): Promise<void> {
+  const kimarijiStats = {
+    length1: 0,
+    length2to5: 0,
+    length6to10: 0,
+    length11plus: 0,
+    fullText: 0
+  };
+  let withKimarijiCount = 0;
+
+  for (const { kimariji, kimarijiLength, article1Text } of karutaLaws) {
+    if (kimarijiLength > 0) {
+      withKimarijiCount++;
+    }
+
+    if (kimariji === article1Text) {
+      kimarijiStats.fullText++;
+    } else if (kimarijiLength === 1) {
+      kimarijiStats.length1++;
+    } else if (kimarijiLength <= 5) {
+      kimarijiStats.length2to5++;
+    } else if (kimarijiLength <= 10) {
+      kimarijiStats.length6to10++;
+    } else {
+      kimarijiStats.length11plus++;
+    }
+  }
+
+  const outputDir = path.dirname(OUTPUT_JSON);
+  if (!fs.existsSync(outputDir)) {
+    fs.mkdirSync(outputDir, { recursive: true });
+  }
+
+  // 検索結果の表示順になるため、出力は日本語の辞書順に並べる
+  karutaLaws.sort((a, b) => a.article1Text.localeCompare(b.article1Text, 'ja'));
+
+  console.error('[書き込み] JSONファイルを書き込み中...');
+
+  const outputStream = fs.createWriteStream(OUTPUT_JSON, { encoding: 'utf-8' });
+  outputStream.write('{\n');
+  outputStream.write(`  "generatedAt": "${new Date().toISOString()}",\n`);
+  outputStream.write(`  "totalCount": ${karutaLaws.length},\n`);
+  outputStream.write(`  "withKimarijiCount": ${withKimarijiCount},\n`);
+  outputStream.write('  "laws": [\n');
+
+  for (let i = 0; i < karutaLaws.length; i++) {
+    if (i > 0) {
+      outputStream.write(',\n');
+    }
+    outputStream.write('    ' + JSON.stringify(karutaLaws[i]));
+  }
+
   outputStream.write('\n  ]\n');
   outputStream.write('}\n');
 
@@ -380,22 +391,10 @@ async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie)
     });
   });
 
-  stopProgressReporting();
-  console.error('[完了] 決まり字計算完了');
-
-  // withKimarijiCountを更新
-  const outputContent = fs.readFileSync(OUTPUT_JSON, 'utf-8');
-  const updatedContent = outputContent.replace(
-    /"totalCount": \d+,/,
-    `"totalCount": ${lineCount},\n  "withKimarijiCount": ${withKimarijiCount},`
-  );
-  fs.writeFileSync(OUTPUT_JSON, updatedContent, 'utf-8');
-
-  // 統計情報を表示
   const fileSize = fs.statSync(OUTPUT_JSON).size;
   console.log('\n✅ 出力完了');
   console.log('📊 統計情報:');
-  console.log(`   - 全法令数: ${lineCount.toLocaleString()}件`);
+  console.log(`   - 全法令数: ${karutaLaws.length.toLocaleString()}件`);
   console.log(`   - 決まり字あり: ${withKimarijiCount.toLocaleString()}件`);
   console.log(`   - データサイズ: ${(fileSize / 1024 / 1024).toFixed(2)} MB`);
   console.log('\n📈 決まり字の長さ分布:');
@@ -406,8 +405,8 @@ async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie)
   console.log(`   - 全文一致: ${kimarijiStats.fullText.toLocaleString()}件`);
 
   console.log('\n📝 サンプルデータ (最初の5件):');
-  for (let i = 0; i < sampleLaws.length; i++) {
-    const law = sampleLaws[i];
+  for (let i = 0; i < Math.min(5, karutaLaws.length); i++) {
+    const law = karutaLaws[i];
     const displayText = law.article1Text.length > 30
       ? law.article1Text.substring(0, 30) + '...'
       : law.article1Text;
@@ -418,32 +417,18 @@ async function pass3_calculateKimarijiAndOutput_PatriciaTrie(trie: PatriciaTrie)
 }
 
 /**
- * 第4パス（最終版）: 書記素キャッシュを使用して決まり字を計算
- * ソート済み + 書記素キャッシュで最小メモリ使用
+ * 第4パス（ソート版）: 文字配列キャッシュを使用して決まり字を計算し、最終出力を生成
+ * ソート済みなので、前後に隣り合う法令と比べるだけで一意かどうかを判定できる
  */
 async function pass4_calculateKimarijiAndOutput_Cached(): Promise<void> {
-  console.log('🔤 [第4パス] 決まり字を計算中（書記素キャッシュ使用）...');
+  console.log('🔤 [第4パス] 決まり字を計算中（文字配列キャッシュ使用）...');
 
   const lineCount = await countLines(SORTED_LAWS_FILE);
   console.error('[開始] 決まり字計算開始...');
-  console.error('💡 事前計算した書記素配列を使用（Intl.Segmenter呼び出しゼロ）');
+  console.error('💡 事前計算した文字配列を使用');
   startProgressReporting('決まり字計算中', lineCount);
 
-  const kimarijiStats = {
-    length1: 0,
-    length2to5: 0,
-    length6to10: 0,
-    length11plus: 0,
-    fullText: 0
-  };
-
-  // 出力ディレクトリを作成
-  const outputDir = path.dirname(OUTPUT_JSON);
-  if (!fs.existsSync(outputDir)) {
-    fs.mkdirSync(outputDir, { recursive: true });
-  }
-
-  // 法令データと書記素データを同時に読み込み（lawIdでマッピング）
+  // 法令データと文字配列を同時に読み込み（lawIdでマッピング）
   const laws: LawData[] = [];
   const graphemeMap = new Map<string, GraphemeData>();
 
@@ -460,7 +445,7 @@ async function pass4_calculateKimarijiAndOutput_Cached(): Promise<void> {
     }
   }
 
-  console.error('[読み込み] 書記素キャッシュ読み込み中...');
+  console.error('[読み込み] 文字配列キャッシュ読み込み中...');
   const graphemeStream = fs.createReadStream(GRAPHEME_CACHE_FILE, { encoding: 'utf-8' });
   const graphemeRl = readline.createInterface({
     input: graphemeStream,
@@ -476,9 +461,7 @@ async function pass4_calculateKimarijiAndOutput_Cached(): Promise<void> {
 
   console.error('[計算] 決まり字を計算中...');
 
-  // 各法令の決まり字を計算
   const karutaLaws: KarutaLaw[] = [];
-  let withKimarijiCount = 0;
 
   for (let i = 0; i < laws.length; i++) {
     const currentLaw = laws[i];
@@ -491,7 +474,8 @@ async function pass4_calculateKimarijiAndOutput_Cached(): Promise<void> {
     }
 
     // 決まり字を見つける: 他のすべての法令と区別できる最短の接頭辞
-    let kimarijiLength = 1;
+    // 最後まで区別できない場合（第1条が他の法令と同文など）は全文とする
+    let kimarijiLength = currentGraphemes.length;
     for (let len = 1; len <= currentGraphemes.length; len++) {
       const prefix = currentGraphemes.slice(0, len).join('');
       let isUnique = true;
@@ -539,7 +523,6 @@ async function pass4_calculateKimarijiAndOutput_Cached(): Promise<void> {
       }
     }
 
-    // 決まり字を取得
     const kimariji = currentGraphemes.slice(0, kimarijiLength).join('');
 
     if (VERBOSE_LOG && i < 10) {
@@ -554,85 +537,17 @@ async function pass4_calculateKimarijiAndOutput_Cached(): Promise<void> {
 
     karutaLaws.push(karutaLaw);
 
-    // 統計情報を収集
-    if (kimarijiLength > 0) {
-      withKimarijiCount++;
-    }
-
-    if (kimarijiLength === currentGraphemes.length) {
-      kimarijiStats.fullText++;
-    } else if (kimarijiLength === 1) {
-      kimarijiStats.length1++;
-    } else if (kimarijiLength <= 5) {
-      kimarijiStats.length2to5++;
-    } else if (kimarijiLength <= 10) {
-      kimarijiStats.length6to10++;
-    } else {
-      kimarijiStats.length11plus++;
-    }
-
     if ((i + 1) % 1000 === 0) {
       console.error(`[詳細] 決まり字計算: ${i + 1}件完了`);
       updateProgress(i + 1);
     }
   }
 
-  console.error('[書き込み] JSONファイルを書き込み中...');
-
-  // 出力JSONの書き込み
-  const outputStream = fs.createWriteStream(OUTPUT_JSON, { encoding: 'utf-8' });
-  outputStream.write('{\n');
-  outputStream.write(`  "generatedAt": "${new Date().toISOString()}",\n`);
-  outputStream.write(`  "totalCount": ${lineCount},\n`);
-  outputStream.write(`  "withKimarijiCount": ${withKimarijiCount},\n`);
-  outputStream.write('  "laws": [\n');
-
-  for (let i = 0; i < karutaLaws.length; i++) {
-    if (i > 0) {
-      outputStream.write(',\n');
-    }
-    outputStream.write('    ' + JSON.stringify(karutaLaws[i]));
-  }
-
-  outputStream.write('\n  ]\n');
-  outputStream.write('}\n');
-
-  await new Promise<void>((resolve, reject) => {
-    outputStream.end((err: Error | null | undefined) => {
-      if (err) reject(err);
-      else resolve();
-    });
-  });
-
   updateProgress(lineCount);
   stopProgressReporting();
   console.error('[完了] 決まり字計算完了');
 
-  // 統計情報を表示
-  const fileSize = fs.statSync(OUTPUT_JSON).size;
-  console.log('\n✅ 出力完了');
-  console.log('📊 統計情報:');
-  console.log(`   - 全法令数: ${lineCount.toLocaleString()}件`);
-  console.log(`   - 決まり字あり: ${withKimarijiCount.toLocaleString()}件`);
-  console.log(`   - データサイズ: ${(fileSize / 1024 / 1024).toFixed(2)} MB`);
-  console.log('\n📈 決まり字の長さ分布:');
-  console.log(`   - 1文字: ${kimarijiStats.length1.toLocaleString()}件`);
-  console.log(`   - 2-5文字: ${kimarijiStats.length2to5.toLocaleString()}件`);
-  console.log(`   - 6-10文字: ${kimarijiStats.length6to10.toLocaleString()}件`);
-  console.log(`   - 11文字以上: ${kimarijiStats.length11plus.toLocaleString()}件`);
-  console.log(`   - 全文一致: ${kimarijiStats.fullText.toLocaleString()}件`);
-
-  // サンプルデータを表示
-  console.log('\n📝 サンプルデータ (最初の5件):');
-  for (let i = 0; i < Math.min(5, karutaLaws.length); i++) {
-    const law = karutaLaws[i];
-    const displayText = law.article1Text.length > 30
-      ? law.article1Text.substring(0, 30) + '...'
-      : law.article1Text;
-    console.log(`   ${i + 1}. ${law.lawTitle}`);
-    console.log(`      決まり字: "${law.kimariji}" (${law.kimarijiLength}文字)`);
-    console.log(`      第1条: "${displayText}"`);
-  }
+  await writeOutput(karutaLaws);
 }
 
 /**
@@ -656,13 +571,13 @@ async function countLines(filePath: string): Promise<number> {
 }
 
 /**
- * メイン処理: 3パス方式で処理（ソートベース、ツリー構造不要）
+ * メイン処理: デフォルトはパトリシア木を使う3パス方式
+ * USE_PATRICIA_TRIE=false の場合はソートベースの4パス方式（ツリー構造不要）
  */
 async function calculateKimariji(): Promise<void> {
   console.log('📖 `laws-xml`ディレクトリ中のXMLファイルを読み込み中...');
 
   try {
-    // 全XMLファイルを取得
     console.error('[開始] XMLファイル検索中...');
     const xmlFiles = getAllXmlFiles(LAWS_XML_DIR);
     console.log(`📄 ${xmlFiles.length}件のXMLファイルを発見`);
@@ -689,24 +604,24 @@ async function calculateKimariji(): Promise<void> {
     }
 
     if (USE_PATRICIA_TRIE) {
-      console.log('🔧 アルゴリズム: パトリシアトライ（USE_PATRICIA_TRIE=true）');
+      console.log('🔧 アルゴリズム: パトリシア木（デフォルト）');
 
-      // 第2パス: パトリシアトライを構築
+      // 第2パス: パトリシア木を構築
       const trie = await pass2_buildPatriciaTrie();
 
       // 第3パス: 決まり字を計算して出力
       await pass3_calculateKimarijiAndOutput_PatriciaTrie(trie);
     } else {
-      console.log('🔧 アルゴリズム: 書記素キャッシュ + ソート（超省メモリ、デフォルト）');
+      console.log('🔧 アルゴリズム: 文字配列キャッシュ + ソート（USE_PATRICIA_TRIE=false）');
       if (VERBOSE_LOG) {
         console.log('📝 詳細ログモード有効（VERBOSE_LOG=true）');
       }
 
-      // 第2パス: 書記素配列を事前計算
+      // 第2パス: 文字配列を事前計算
       await pass2_precomputeGraphemes();
 
       // 第3パス: 第1条テキストでソート
-      await pass2_sortLawsByArticle1();
+      await pass3_sortLawsByArticle1();
 
       // 第4パス: 決まり字を計算して出力
       await pass4_calculateKimarijiAndOutput_Cached();

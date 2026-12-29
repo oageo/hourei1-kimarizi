@@ -5,7 +5,7 @@ let segmenter = null;
 window.initSearch = function(data) {
   karutaData = data;
 
-  // 書記素セグメンター初期化
+  // 表示・検索は書記素クラスタ単位で文字を数える
   if (typeof Intl !== 'undefined' && Intl.Segmenter) {
     segmenter = new Intl.Segmenter('ja', { granularity: 'grapheme' });
   } else {
